@@ -17,11 +17,11 @@
   "experimental_fields": [],
   "experimental_modules": [],
   "copy_actions": {
-    "layers": ["create_empty", "select"],
-    "masks": ["radial_gradient"]
+    "layers": ["create_empty", "create_heal", "select"],
+    "masks": ["radial_gradient", "heal_point"]
   },
   "qualification_evidence": {
-    "scope": "Windows 16.9.2.3976. Session JPEG copy: background controls. Catalog ARW copy: single-face retouch, radial mask and local exposure. See report for limits.",
+    "scope": "Windows 16.9.2.3976. Session JPEG copy: background controls. Catalog ARW copy: single-face retouch, radial mask, local exposure, local detail, native detail preview and Heal strokes. See report for limits.",
     "report": "docs/16.9.2.md"
   }
 }

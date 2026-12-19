@@ -1,7 +1,7 @@
 """Client-neutral editing guidance; advisory, never a second execution engine."""
 from copy import deepcopy
 
-from .contracts import MODULES
+from .contracts import NUMERIC_MODULES
 
 ORDER = ('white_balance', 'exposure', 'hdr', 'levels', 'curves', 'color_mixer', 'color_balance')
 
@@ -29,10 +29,14 @@ def workflow():
 
 
 _MODULE_GUIDANCE = {
+    'local_detail': {
+        'units': 'clarity 局部清晰度、structure 局部结构，-100 到 100 的绝对值。',
+        'use_when': 'Windows 16.9.2 登记副本的普通调整层。先用 mask 确认覆盖。小幅负值柔化皮肤，避开眼唇和发丝。',
+        'review': '整图 map_points 获取 RAW 像素坐标，native 传 detail_center 和 max_size 检查同一位置的原尺寸细节。'},
     'retouch': {
         'units': 'even_skin 磨皮、blemish_removal 祛瑕疵，均为 0–100 绝对值。只调整脸部，正值关闭该项 Include Neck。',
         'use_when': '仅在 Windows 能力表允许、登记副本的 Background 上使用。读模块时由 Capture One 检测人脸，faces 是 RAW 归一化矩形。仅一张可处理的人脸允许写入。',
-        'review': '检查 face_count、layers 内的 masks 和参数，复核原生预览中的皮肤纹理与五官。不会改变五官或识别人物身份。'},
+        'review': '检查 face_count、layers 内的 masks 和参数，复核原生预览中的皮肤纹理与五官。支持 detail_center 时请用原尺寸局部预览检查残余瑕疵。不会改变五官或识别人物身份。'},
     'white_balance': {
         'units': {'temperature': 'K', 'tint': 'C1色调数值'},
         'use_when': '有整体偏色或用户指定色温倾向；保留有意的环境光色，不强行把所有中性物体调成灰。',
@@ -66,6 +70,7 @@ _MODULE_GUIDANCE = {
         'use_when': '只有局部问题或有意分开调整时创建图层；先检查是否已有合适图层。',
         'review': '切换图层后重新read相应模块，确认target.layer；只按创建记录删除本工具创建的层。'},
     'masks': {
+        'heal': '能力允许时在登记副本 layers.create_heal 创建修复层。masks.heal_point 的 source 和 destination 是 map_points 返回的 RAW 像素 {x,y}，size 5–64。每笔后等待箭头回读，检查同一 detail_center 原尺寸预览。',
         'units': '渐变坐标按RAW原始宽高归一化；预览坐标先map_points，不能直接除以预览宽高。',
         'use_when': '全局调整后问题仍局限于某一区域；主体/背景、渐变或亮度范围按实际目标选择。',
         'review': 'kind=mask查看整层灰度覆盖，随后kind=native检查局部效果和边缘；灰度蒙版不会替代照片预览。'},
@@ -80,7 +85,7 @@ def read_guidance(request, observation):
         names = request['modules']
     else:
         fields = set(observation.get('values', {}))
-        names = [name for name, members in MODULES.items() if fields.intersection(members)]
+        names = [name for name, members in NUMERIC_MODULES.items() if fields.intersection(members)]
     modules = {name: deepcopy(_MODULE_GUIDANCE[name]) for name in names if name in _MODULE_GUIDANCE}
     if observation.get('target', {}).get('instance', {}).get('platform') == 'macos':
         if 'layers' in modules:

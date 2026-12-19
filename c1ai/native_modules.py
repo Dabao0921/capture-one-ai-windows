@@ -103,7 +103,7 @@ def observe_module(backend,module):
         expected_layer='Background' if selected['is_image_layer'] else selected
         if obs['target']['layer']!=expected_layer:
             raise NativeError('TARGET_CHANGED','Layer inventory and selected target disagree')
-        state['details']=[{k:n[k] for k in ('native_id','opacity','enabled') if k in n} for n in native['layers']]
+        state['details']=[{k:n[k] for k in ('native_id','opacity','enabled','repair') if k in n} for n in native['layers']]
         if module=='masks':
             state['native_masks']=[{'layer_id':n['native_id'],'generated':n.get('generated')} for n in native['layers'] if not n['is_image_layer']]
             state['mask']=backend.read_model(['mask_state'],obs)['mask_state']
@@ -155,15 +155,20 @@ def adjust_module(backend,module,patch,observation):
     if module not in ('layers','masks'):
         raise NativeError('MODULE_ROUTE_UNAVAILABLE','This structured native adapter is not ready')
     action=patch['action']
+    if action=='heal_point' and observation['state']['mask'].get('repair')!='Heal':
+        raise NativeError('HEAL_LAYER_REQUIRED','Select a Heal layer before spot repair')
     args={'command':'layer','action':action,'patch':patch}
     if module=='masks' and not action.startswith('create_'):args['before_mask']=observation['state']['mask']
     if 'layer_ref' in patch:
         ref=patch['layer_ref'];args['layer_id']=ref['native_id']
     receipt=backend.action(module+'.'+action,lambda:backend._model_call(args,observation),{'patch':patch})
-    deadline=time.monotonic()+60
+    deadline=time.monotonic()+(5 if action=='heal_point' else 60)
     while True:
         after=observe_module(backend,module)
         if not action.startswith('create_'):
+            if action=='heal_point' and after['target']==observation['target'] and after['state']['mask'].get('arrows')==observation['state']['mask'].get('arrows'):
+                if time.monotonic()>=deadline:raise NativeError('MASK_PENDING','Heal point has not been confirmed yet')
+                time.sleep(.1);continue
             if module=='masks' and after['state']['mask'].get('buffered'):
                 if time.monotonic()>=deadline:raise NativeError('MASK_PENDING','Native gradient is still being processed')
                 time.sleep(.1);continue
@@ -175,6 +180,8 @@ def adjust_module(backend,module,patch,observation):
         time.sleep(.15)
     old=observation['state']['layers'];new=after['state']['layers']
     if action.startswith('create_') and len(new)!=len(old)+1:raise NativeError('LAYER_RESULT_PENDING','C1 has not produced the requested native layer yet')
+    if action=='create_heal' and selected.get('repair')!='Heal':
+        raise NativeError('LAYER_READBACK_MISMATCH','Expected a selected native Heal layer')
     if action=='set_enabled':
         actual=next(n for n in after['native_layers']['layers'] if n['native_id']==patch['layer_ref']['native_id'])
         if actual.get('enabled')!=patch['enabled']:raise NativeError('LAYER_READBACK_MISMATCH','Native layer enabled state differs')
@@ -188,7 +195,12 @@ def verify_mask_result(patch,before,after):
     from .windows_backend import NativeError
     action=patch['action'];ok=after.get('applicable') is True and not after.get('buffered')
     close=lambda a,b: isinstance(a,(int,float)) and math.isclose(a,b,abs_tol=.01,rel_tol=1e-6)
-    if action in ('clear','fill'):ok=ok and after.get('content_revision')!=before.get('content_revision')
+    if action=='heal_point':
+        old=before.get('arrows',[]);new=after.get('arrows',[])
+        ok=(ok and before.get('repair')==after.get('repair')=='Heal' and len(new)==len(old)+1
+            and new[:-1]==old and all(close(new[-1][p][k],patch[p][k])
+                                      for p in ('source','destination') for k in ('x','y')))
+    elif action in ('clear','fill'):ok=ok and after.get('content_revision')!=before.get('content_revision')
     elif action=='select_submask':ok=ok and after.get('selected_submask')==patch['index']
     elif action=='combine':
         expected={'add':'bmDraw','subtract':'bmErase','intersect':'bmMultiply'}[patch['mode']]
@@ -367,13 +379,19 @@ def reconcile_module(backend,record):
                 and retouch_matches(before['state'],after['state'],patch)):
             response['outcome']='applied_not_restored'
         return response
-    if module=='masks' and action in {'radial_gradient','luma_range','linear_gradient'} and after['target']==before['target']:
+    if module=='masks' and action in {'radial_gradient','luma_range','linear_gradient','heal_point'} and after['target']==before['target']:
         receipts=[a for a in actions if a['name']=='masks.'+action and a['status']=='completed'
                   and a.get('result',{}).get('accepted') is True]
         timeouts=[a for a in actions if a['name']=='masks.'+action and a['status']=='outcome_unknown'
                   and a.get('error',{}).get('code')=='UI_TIMEOUT' and a.get('error',{}).get('dispatched') is True]
         stable=all(before['state'].get(k)==after['state'].get(k) for k in ('layers','selected_layer','details','opacity'))
-        updated_shape={'radial_gradient':'radial','luma_range':'luma','linear_gradient':'linear'}[action]
+        updated_shape={'radial_gradient':'radial','luma_range':'luma','linear_gradient':'linear','heal_point':'arrows'}[action]
+        if action=='heal_point':
+            # Read-only recovery survives an owner restart. Writes still require the current generation.
+            binding=before['session_binding']
+            if (len(receipts)!=1 or len(actions)!=1 or not binding.get('uuid')
+                    or any(binding[k]!=after['session_binding'][k] for k in ('uuid','path','pid','started_at'))):
+                return response
         preserved_shapes=tuple(k for k in ('radial','luma','linear') if k!=updated_shape)
         stable=stable and all(before['state']['mask'].get(k)==after['state']['mask'].get(k)
                               for k in ('raw_dimensions','composition','selected_submask')+preserved_shapes)
@@ -394,7 +412,7 @@ def reconcile_module(backend,record):
             except NativeError:return response
             response.update(outcome='applied_not_restored',target_transition=transition(before,after))
         return response
-    if module in ('layers','masks') and action in ('create_empty','create_subject','create_background'):
+    if module in ('layers','masks') and action in ('create_empty','create_heal','create_subject','create_background'):
         old=before['state']['layers'];new=after['state']['layers'];selected=after['state']['selected_layer']
         from collections import Counter
         old_names=Counter(n['name'] for n in old);new_names=Counter(n['name'] for n in new)
@@ -403,6 +421,7 @@ def reconcile_module(backend,record):
         expected={'create_subject':'Subject','create_background':'Background'}.get(action)
         timeouts=[a for a in actions if a['name']==module+'.'+action and a['status']=='outcome_unknown'
                   and a.get('error',{}).get('code')=='UI_TIMEOUT' and a.get('error',{}).get('dispatched') is True]
+        if action=='create_heal' and native.get('repair')!='Heal':return response
         mask_ready=after['state'].get('mask',{}).get('applicable') is True and after['state']['mask'].get('buffered') is False
         qualified_timeout=expected is not None and len(timeouts)==1 and len(actions)==1 and mask_ready
         if ((len(receipts)==1 or qualified_timeout) and len(new)==len(old)+1 and not (old_names-new_names)

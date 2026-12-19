@@ -15,6 +15,8 @@ def preview(backend, request, observation):
     payload = {'command': 'read', 'kind': request.get('kind', 'native'),
                'max_size': request.get('max_size', 1600)}
     raw=request.get('pixel_buffer') is True
+    if 'detail_center' in request:
+        payload['detail_center'] = request['detail_center']
     if raw:payload['pixel_buffer']=True
     if request.get('action') == 'map_points':
         result = backend._model_call({**payload, 'scope': 'preview_map',
@@ -32,6 +34,8 @@ def preview(backend, request, observation):
             raise NativeError('NATIVE_RENDER_PENDING', 'C1 is still rendering; a subsequent render reuses the same job',
                               {'preview_id': preview_id})
         time.sleep(.02 if raw else .08)
+    if 'detail_center' in request and not result['geometry'].get('detail_center'):
+        raise NativeError('NATIVE_DETAIL_UNAVAILABLE', 'Native engine did not confirm detail rendering')
     artifact = result['artifact']
     extension='.bgra' if raw else '.png'
     root = (backend.state_dir / ('native-pixels' if raw else 'native-previews')).resolve()

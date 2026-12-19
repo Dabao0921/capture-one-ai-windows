@@ -9,6 +9,8 @@ MODULES = {
     "hdr": ("highlight_recovery", "shadow_recovery", "white_recovery", "black_recovery"),
 }
 FIELDS = tuple(field for fields in MODULES.values() for field in fields)
+# Keep default reads and platforms without local detail on their existing fields.
+NUMERIC_MODULES = {**MODULES, "local_detail": ("clarity", "structure")}
 STRUCTURED_MODULES = {"curves", "levels", "color_mixer", "color_balance", "layers", "masks", "retouch"}
 COMMANDS = {"context", "read", "adjust", "images", "preview", "operations", "analyze_image"}
 IMAGE_ACTIONS = {"clone", "create_candidate", "prepare_edit", "select", "next", "previous", "prepare_adjustments", "prepare_tool"}
@@ -120,7 +122,7 @@ def validate_structured_patch(request):
             number(patch[name], *ranges[name])
     elif module == "layers":
         action = patch.get("action")
-        required = {"create_empty": {"action"}, "select": {"action", "layer_ref"},
+        required = {"create_empty": {"action"}, "create_heal": {"action"}, "select": {"action", "layer_ref"},
                     "remove_created": {"action", "layer_ref", "creation_operation_id"},
                     "set_opacity": {"action", "layer_ref", "opacity"},
                     "rename": {"action", "layer_ref", "name"}, "set_enabled": {"action", "layer_ref", "enabled"},
@@ -141,7 +143,7 @@ def validate_structured_patch(request):
         if action=='move' and (type(patch['index']) is not int or patch['index']<0):raise Refused('invalid_patch','Use a zero-based adjustment-layer index')
     else:
         action=patch.get('action')
-        required={'create_subject':set(),'create_background':set(),'invert':set(),'clear':set(),'clear_luma_range':set(),
+        required={'heal_point':{'source','destination','size'},'create_subject':set(),'create_background':set(),'invert':set(),'clear':set(),'clear_luma_range':set(),
             'fill':{'density'},'copy':{'source_layer'},'combine':{'source_layer','mode'},
             'combine_ai':{'mode','kind'},'delete_submask':{'index'},'feather':{'radius'},'refine':{'radius'},
             'linear_gradient':{'start','stop','midpoint'},'radial_gradient':{'center','radius_x','radius_y','falloff','angle','inverted'},
@@ -150,6 +152,15 @@ def validate_structured_patch(request):
         keys({'action'}|required[action], {'coordinate_space'} if action in {'linear_gradient','radial_gradient'} else ())
         if 'coordinate_space' in patch and patch['coordinate_space'] not in {'raw','viewer'}:
             raise Refused('invalid_patch','Gradient coordinate_space must be raw or viewer')
+        if action=='heal_point':
+            for name in ('source','destination'):
+                point=patch[name]
+                if not isinstance(point,dict) or set(point)!={'x','y'}:
+                    raise Refused('invalid_points','Use absolute RAW pixel points {x,y}')
+                for v in point.values():number(v,0,1_000_000)
+            number(patch['size'],5,64)
+            if math.hypot(*(patch['source'][k]-patch['destination'][k] for k in ('x','y'))) < patch['size']:
+                raise Refused('invalid_points','Choose a distinct source at least one brush size away')
         if 'source_layer' in patch:layer_ref(patch['source_layer'])
         if action in {'combine','combine_ai'} and patch['mode'] not in {'add','subtract','intersect'}:raise Refused('invalid_patch','Use add/subtract/intersect')
         if action=='combine_ai' and patch['kind'] not in {'subject','background'}:raise Refused('invalid_patch','Use subject/background')
@@ -191,22 +202,22 @@ def fields_for(request):
         fields = request["fields"]
     else:
         modules = request.get("modules", [request["module"]] if "module" in request else list(MODULES))
-        if not isinstance(modules, list) or any(module not in MODULES for module in modules):
+        if not isinstance(modules, list) or any(module not in NUMERIC_MODULES for module in modules):
             raise Refused("unsupported", "Unsupported adjustment module")
-        fields = [field for module in modules for field in MODULES[module]]
-    if not isinstance(fields, list) or any(field not in FIELDS for field in fields):
+        fields = [field for module in modules for field in NUMERIC_MODULES[module]]
+    if not isinstance(fields, list) or any(field not in FIELDS + NUMERIC_MODULES["local_detail"] for field in fields):
         raise Refused("invalid_fields", "Expected a list of supported fields; [] reads identity only")
     return list(dict.fromkeys(fields))
 
 
 def validate_patch_schema(request):
     module, patch = request.get("module"), request.get("patch")
-    if module not in MODULES:
+    if module not in NUMERIC_MODULES:
         raise Refused("unsupported", "This module has no implemented numeric contract")
     if not isinstance(patch, dict) or not patch:
         raise Refused("invalid_patch", "patch must be a nonempty object")
     for field, value in patch.items():
-        if field not in MODULES[module]:
+        if field not in NUMERIC_MODULES[module]:
             raise Refused("wrong_module", "Every patch field must belong to the selected module")
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise Refused("invalid_value", "Adjustment values must be finite numbers")

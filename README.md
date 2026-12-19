@@ -1,8 +1,8 @@
 # Capture One AI · Windows / macOS
 
-**[下载 0.4.0a5 源码预览版](https://github.com/Dabao0921/capture-one-ai-windows/releases/tag/v0.4.0-alpha.5)** · [Windows 16.9.2 安装与使用](docs/16.9.2.md) · [上游项目](https://github.com/ggssghatsys-beep/capture-one-ai-windows)
+**[下载 0.4.0a6 源码预览版](https://github.com/Dabao0921/capture-one-ai-windows/releases/tag/v0.4.0-alpha.6)** · [Windows 16.9.2 安装与使用](docs/16.9.2.md) · [上游项目](https://github.com/ggssghatsys-beep/capture-one-ai-windows)
 
-本分支新增 Windows x64 **Capture One 16.9.2.3976** 适配，支持自动绑定已保存的 Catalog。通过 MCP 的 `retouch` 模块，可在登记副本上自动检测人脸，调整均匀肤质和祛瑕疵。只对一张可精修的人脸写入。还可在副本上创建调整层、绘制径向蒙版和调整局部曝光。
+本分支新增 Windows x64 **Capture One 16.9.2.3976** 适配，支持自动绑定已保存的 Catalog。通过 MCP 的 `retouch` 模块，可在登记副本上自动检测人脸，调整均匀肤质和祛瑕疵。只对一张可精修的人脸写入。还可在副本上创建调整层、绘制径向蒙版和调整局部曝光。0.4.0a6 新增原尺寸局部预览、局部清晰度与结构调整，以及独立修复图层上的定点取样修复。
 
 16.9.2 的写入范围以[版本说明](docs/16.9.2.md)和 `context` 为准。下方保留上游的历史版本记录和其他平台功能。
 

@@ -4,7 +4,7 @@ from collections import Counter
 import threading
 from types import MappingProxyType
 
-from .contracts import (COMMANDS, IMAGE_ACTIONS, MODULES, STRUCTURED_MODULES, Refused, fields_for,
+from .contracts import (COMMANDS, IMAGE_ACTIONS, NUMERIC_MODULES, STRUCTURED_MODULES, Refused, fields_for,
                         validate_patch, validate_patch_schema, validate_structured_patch, validate_module_action, layer_ref, digest)
 from .journal import Journal, PENDING, same_scope
 from .guidance import workflow, read_guidance
@@ -134,7 +134,7 @@ class Core:
             return dict(result, operations=[Core._public_result(record) for record in result["operations"]])
         if (result.get("status") == "restored" and not result.get("legacy")
                 and result.get("request", {}).get("command") == "adjust"
-                and result.get("request", {}).get("module") in MODULES):
+                and result.get("request", {}).get("module") in NUMERIC_MODULES):
             result = dict(result)
             for key, value in NUMERIC_RESTORE_SCOPE.items():
                 result.setdefault(key, value)
@@ -342,6 +342,13 @@ class Core:
                         or not isinstance(request.get('points'),list) or len(request['points'])>256
                         or request.get('direction','preview_to_raw') not in {'preview_to_raw','raw_to_preview'}):
                     raise Refused('invalid_points','Use the returned preview_id and up to 256 coordinate pairs')
+            if 'detail_center' in request:
+                center = request['detail_center']
+                if (kind != 'native' or not isinstance(center, dict) or set(center) != {'x', 'y'}
+                        or any(type(v) not in (int, float) or not 0 <= v <= 1_000_000 for v in center.values())):
+                    raise Refused('invalid_points', 'Use native preview with a finite RAW pixel center {x,y}')
+                if not getattr(self.backend, 'supports_detail_center', False):
+                    raise Refused('unsupported', 'This backend cannot render RAW detail')
         structured = command == "adjust" and request.get("module") in STRUCTURED_MODULES
         module_action = command == 'adjust' and isinstance(request.get('patch'),dict) and request['patch'].get('action') in {'reset','paste'}
         if module_action and getattr(self.backend, 'module_actions_supported', True) is False:
@@ -533,7 +540,7 @@ class Core:
                     or original_request.get("command") != "adjust"
                     or original_request.get("module") not in {"layers", "masks"}
                     or original_request.get("patch", {}).get("action") not in {
-                        "create_empty", "create_subject", "create_background", "duplicate"}):
+                        "create_empty", "create_heal", "create_subject", "create_background", "duplicate"}):
                 raise Refused("unowned_layer", "Only a confirmed layer created by this owner can be removed")
             for key in ("instance", "document", "image", "variant"):
                 if origin["target"].get(key) != observation["target"].get(key):
@@ -588,7 +595,7 @@ class Core:
         if selected not in new or not (target.get("layer") == selected
                 or target.get("layer") == "Background" and selected["is_image_layer"]):
             raise Refused("invalid_transition", "Selected layer must bind the resulting target")
-        if action in {"create_empty", "create_subject", "create_background", "duplicate"}:
+        if action in {"create_empty", "create_heal", "create_subject", "create_background", "duplicate"}:
             valid = (len(new) == len(old) + 1 and old_map.keys() <= new_map.keys()
                      and all(new_map[k]==v for k,v in old_map.items())
                      and not selected['is_image_layer'] and tuple(selected['runtime_id']) not in old_map)
@@ -704,7 +711,7 @@ class Core:
             observed = result["evidence"]["observation"]
             changes["after"] = dict(observed, values={record["request"]["module"]: observed["state"]})
         if (not record.get("legacy") and record.get("request", {}).get("command") == "adjust"
-                and record.get("request", {}).get("module") in MODULES):
+                and record.get("request", {}).get("module") in NUMERIC_MODULES):
             observed = result["evidence"].get("observation")
             baseline, patch = record["before"]["values"], record["request"]["patch"]
             if outcome == "restored":

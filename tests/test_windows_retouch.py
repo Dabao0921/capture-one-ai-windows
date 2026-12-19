@@ -76,3 +76,32 @@ class FaceSkinTest(unittest.TestCase):
             node[path[-1]] = value
             with self.subTest(path=path):
                 self.assertFalse(retouch_matches(old, bad, patch))
+
+    def test_detail_contract(self):
+        from c1ai.contracts import fields_for, validate_patch
+        self.assertNotIn("clarity", fields_for({}))
+        self.assertEqual(fields_for({"module":"local_detail"}), ["clarity","structure"])
+        meta = {"clarity":{"writable":True,"min":-100,"max":100,"precision":1}}
+        for value in (-100, 0, 100):
+            self.assertEqual(validate_patch({"module":"local_detail","patch":{"clarity":value}},meta), {"clarity":value})
+        for value in (False, .1, 101, -101):
+            with self.assertRaises(Refused):
+                validate_patch({"module":"local_detail","patch":{"clarity":value}},meta)
+
+    def test_heal_point_and_readback(self):
+        from c1ai.native_modules import verify_mask_result
+        arrow = {"source":{"x":120,"y":100}, "destination":{"x":100,"y":100}}
+        patch = dict(action="heal_point",size=10,**arrow)
+        validate_structured_patch({"module":"layers","patch":{"action":"create_heal"}})
+        validate_structured_patch({"module":"masks","patch":patch})
+        for bad in ({"source":arrow["destination"]},{"size":0},{"size":True},{"size":65},
+                    {"source":{"x":-1,"y":2}},{"destination":{"x":float("nan"),"y":2}}):
+            with self.assertRaises(Refused):
+                validate_structured_patch({"module":"masks","patch":{**patch,**bad}})
+        old = dict(applicable=True,buffered=False,repair="Heal",arrows=[])
+        new = dict(old,arrows=[arrow])
+        verify_mask_result(patch,old,new)
+        for bad in (old,dict(new,buffered=True),dict(new,repair="Clone"),
+                    dict(new,arrows=[dict(arrow,source={"x":123,"y":100})])):
+            with self.assertRaises(NativeError):
+                verify_mask_result(patch,old,bad)

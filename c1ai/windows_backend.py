@@ -201,7 +201,7 @@ class WindowsBackend:
         return self.action_hook(name,func,intent)
 
     def observe(self, fields, *, allow_layer=False):
-        if set(fields)-set(FIELD_INFO): raise NativeError('UNSUPPORTED_FIELD','Unqualified native fields requested')
+        if set(fields)-set(FIELD_INFO)-{'clarity','structure'}: raise NativeError('UNSUPPORTED_FIELD','Unqualified native fields requested')
         if self.window:
             try:alive=process_started(self.window['pid'])==self.window['started_at']
             except NativeError:alive=False
@@ -224,6 +224,8 @@ class WindowsBackend:
             'evidence':{'source':'c1_internal_model','atomic':True,'model_verified':True,
                 'adjustment_scope':'background' if layer=='Background' else 'active_adjustment_layer',
                 'photo_identity_native_readback':True,'single_selected_count':1,'layer_identity_source':'native_mask_guid'}}
+        if {'clarity','structure'}.intersection(fields) and (layer=='Background' or not self.supports_detail_center):
+            raise NativeError('LOCAL_LAYER_REQUIRED','Select an adjustment layer on Windows 16.9.2')
         if fields:
             result=self.read_native_parameters(fields,observation)
             observation.update(values=result['values'],native_readback=result)
@@ -288,6 +290,10 @@ class WindowsBackend:
                 'editing_ready':True,'evidence':obs['evidence'],'native_windows':inventory,
                 'native_worker_starts':self.worker.starts}
 
+    @property
+    def supports_detail_center(self):
+        return self.config.get('qualified_version') == '16.9.2.3976'
+
     def capabilities_for(self, obs):
         """Derive dispatch eligibility from a fresh Core observation; no UI call."""
         qualified=self.config.get('qualified_version')==obs['target']['instance']['version']
@@ -310,19 +316,28 @@ class WindowsBackend:
             return set(value)
         from .tangent_transport import PARAMETER_RULES
         live,experimental=declared('native_qualified_fields'),declared('experimental_fields')
+        repair=next((r.get('repair') for r in obs.get('native_layers',{}).get('selected',[])),None)
         if local and actions and copy_allowed:
             qualified=True
-            live,experimental=set(),{'exposure'}
+            live,experimental=set(),set() if repair else {'exposure'}
         fields={f:{'readable':True,'writable':qualified and f in (live|experimental),'min':m[3],'max':m[4],'precision':m[5],
                    'tolerance':PARAMETER_RULES[f][2],
                    'backend':'c1_internal_model','qualification':('native_live_verified_bounded_scope' if f in live else
                        'experimental_pending_live' if f in experimental else 'implemented_not_enabled')} for f,m in FIELD_INFO.items()}
+        bound_copy=(copy_allowed and candidate.get('edit_mode')=='copy' and bool(candidate.get('session_uuid'))
+                    and candidate['session_uuid']==obs.get('session_binding',{}).get('uuid'))
+        if self.supports_detail_center:
+            bound=bound_copy and local and not repair
+            for field in ('clarity','structure'):
+                fields[field]={'readable':local and not repair,'writable':bool(bound),'min':-100,'max':100,'precision':1,
+                               'tolerance':.0001,'backend':'c1_internal_model','qualification':'experimental_pending_live'}
         module_names={'curves','levels','color_mixer','color_balance','layers','masks'}
         if self.config.get('qualified_version')=='16.9.2.3976':
             module_names.add('retouch')
-        portrait_copy=(copy_allowed and not local and candidate.get('edit_mode')=='copy'
-                       and bool(candidate.get('session_uuid'))
-                       and candidate['session_uuid']==obs.get('session_binding',{}).get('uuid'))
+        portrait_copy=bound_copy and not local
+        if 'masks' in actions:
+            actions={**actions,'masks':[a for a in actions['masks'] if
+                     (a=='heal_point' and repair=='Heal' and bound_copy) or (a!='heal_point' and not repair)]}
         enabled=self.config.get('qualified_modules',[])
         experimental_modules=self.config.get('experimental_modules',[])
         if any(not isinstance(v,list) or any(m not in module_names for m in v) for v in (enabled,experimental_modules)):
@@ -342,7 +357,7 @@ class WindowsBackend:
                  'images':{'source':'c1_internal_model','collection_inventory':True,'uuid_selection':True,
                            'offscreen_selection':True,'pagination':True,'edit_modes':['copy','original']},
                  'preview':{'default':'native','native':{'source':'capture_one_native_render',
-                     'export_required':False,'render_verified':True,'coordinate_mapping':True},
+                     'export_required':False,'render_verified':True,'coordinate_mapping':True,'detail_center':self.supports_detail_center},
                      'mask':{'source':'capture_one_native_mask','render_verified':True},
                      'viewer':{'source':'native_window_viewer_capture','export_required':False,
                      'render_verified':False,'whole_image_verified':False},
@@ -370,6 +385,8 @@ class WindowsBackend:
 
     def adjust_module(self, module, patch, observation):
         actions=getattr(self,'copy_actions',{})
+        if patch.get('action') in ('create_heal','heal_point') and patch['action'] not in actions.get(module,[]):
+            raise NativeError('UNSUPPORTED_ACTION','Healing requires a supported Windows profile')
         if module in actions and patch.get('action') not in actions[module]:
             raise NativeError('UNSUPPORTED_ACTION','Action outside the tested copy profile')
         if module == "masks" and patch.get("coordinate_space", "raw") != "raw":
@@ -381,14 +398,14 @@ class WindowsBackend:
         from .tangent_transport import PARAMETER_RULES
         values=self.read_model(fields,observation)
         for field,value in values.items():
-            if field not in PARAMETER_RULES or type(value) not in (int,float) or not math.isfinite(value):
+            if (field not in PARAMETER_RULES and field not in ('clarity','structure')) or type(value) not in (int,float) or not math.isfinite(value):
                 raise NativeError('NATIVE_PARAMETER_UNAVAILABLE','Native parameter value is invalid')
         return {'values':values,'parameters':{f:{'value':v,'available':True} for f,v in values.items()},
             'backend':'c1_internal_model','model_verified':True}
 
     def write_native_parameter(self, field, before, value, observation):
         from .tangent_transport import PARAMETER_RULES
-        tolerance=PARAMETER_RULES[field][2]
+        tolerance=.0001 if field in ('clarity','structure') else PARAMETER_RULES[field][2]
         result=self.write_model({field:value},{field:before},observation)
         actual=result['values'][field]
         if not math.isclose(actual,value,abs_tol=tolerance,rel_tol=0):

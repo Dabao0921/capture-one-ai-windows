@@ -107,6 +107,14 @@ public static class C1NativeEngine
                 record.GetProperty("session_uuid").GetString()!=expectedDocumentUuid.GetString() ||
                 request.GetProperty("fields").GetArrayLength()!=1))
                 throw new InvalidOperationException("Face Skin requires a registered copy in this document");
+            if(request.TryGetProperty("patch",out var detailPatch) &&
+                (detailPatch.TryGetProperty("clarity",out _) || detailPatch.TryGetProperty("structure",out _)) &&
+                (ActiveLayer(variant)==null || record.GetProperty("edit_mode").GetString()!="copy" ||
+                 record.GetProperty("session_uuid").GetString()!=expectedDocumentUuid.GetString()))
+                throw new InvalidOperationException("Local detail requires an adjustment layer on a registered copy");
+            if(request.TryGetProperty("action",out var repairAction) && repairAction.GetString() is "create_heal" or "heal_point" &&
+               (record.GetProperty("edit_mode").GetString()!="copy" || record.GetProperty("session_uuid").GetString()!=expectedDocumentUuid.GetString()))
+                throw new InvalidOperationException("Healing requires a registered copy in this document");
             if(Member(variant,"IsLimitedReadOnly") is true)throw new InvalidOperationException("variant is read-only");
         }
     }
@@ -516,7 +524,7 @@ public static class C1NativeEngine
         foreach(var layer in Items(Member(variant,"LocalAdjustmentsLayers")))
         {
             string id=IdOfLayer(layer);byte[] bytes=Guid.Parse(id).ToByteArray();var reference=new[]{pid,variantId,BitConverter.ToInt32(bytes,0),BitConverter.ToInt32(bytes,4),BitConverter.ToInt32(bytes,8),BitConverter.ToInt32(bytes,12)};
-            rows.Add(new {runtime_id=reference,name=Member(layer,"Name")?.ToString(),is_image_layer=false,native_id=id,object_id=System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(layer),selected=ReferenceEquals(layer,ActiveLayer(variant)),opacity=Member(layer,"LayerOpacity"),enabled=Member(layer,"LayerEnabled"),mask=id,generated=Member(layer,"GeneratedMaskContents")?.ToString()});
+            rows.Add(new {runtime_id=reference,name=Member(layer,"Name")?.ToString(),is_image_layer=false,native_id=id,object_id=System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(layer),selected=ReferenceEquals(layer,ActiveLayer(variant)),opacity=Member(layer,"LayerOpacity"),enabled=Member(layer,"LayerEnabled"),repair=Member(layer,"IsCloneOrHealLayer") is true?Member(layer,"Method")?.ToString():null,mask=id,generated=Member(layer,"GeneratedMaskContents")?.ToString()});
         }
         return rows.ToArray();
     }
@@ -532,6 +540,17 @@ public static class C1NativeEngine
     {
         var layer=ActiveLayer(variant);if(layer==null)return new {applicable=false};
         var mask=Member(layer,"Mask")!;var handle=Invoke(mask,"GetHandle")!;
+        if(Member(layer,"IsCloneOrHealLayer") is true)
+        {
+            object Point(object arrow,string name)
+            {
+                var point=Member(arrow,name)!;
+                return new {x=Member(point,"X"),y=Member(point,"Y")};
+            }
+            return new {applicable=true,repair=Member(layer,"Method")?.ToString(),
+                buffered=Invoke(mask,"HasBufferedDrawingOperations"),raw_dimensions=Member(variant,"ImageDimensions"),
+                arrows=Items(Invoke(mask,"GetArrows")).Select(a=>new {source=Point(a,"SourceCoordinate"),destination=Point(a,"DestinationCoordinate")}).ToArray()};
+        }
         var selectedHandle=Invoke(mask,"GetHandleToWorkWith")!;
         var fill=MaskParameters("IC_MaskConstantFillGet",selectedHandle);var composition=MaskParameters("IC_MaskCompositionGet",selectedHandle);
         string revision=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Invoke(handle,"DangerousGetHandle")!.ToString()!))).Substring(0,16);
@@ -544,6 +563,52 @@ public static class C1NativeEngine
             linear=linear==null?null:new {start=Fields(Member(linear,"start")!),stop=Fields(Member(linear,"stop")!),midpoint=Member(linear,"midpoint")},
             radial=radial==null?null:new {center=Member(radial,"CenterPointRaw"),radius_x=Member(radial,"RadiusHorizontalRaw"),radius_y=Member(radial,"RadiusVerticalRaw"),falloff=Member(radial,"FalloffStrength"),angle=Member(Member(radial,"RotationAngle"),"Value"),fill=Member(radial,"FillOptions")?.ToString()},
             raw_dimensions=Member(variant,"ImageDimensions")};
+    }
+    // Native callbacks carry SDK types. Keep both valid while C1 processes buffered strokes.
+    sealed class HealCallbacks
+    {
+        public string? Failure;
+        public void Created<T>(T arrow) { } // Trust only GetArrows after the operation.
+        public void Failed<T>(T error) => Failure=error?.ToString()??"Native Heal failed";
+        public Delegate Handler(Type type,string name)=>GetType().GetMethod(name)!.MakeGenericMethod(type.GetGenericArguments()).CreateDelegate(type,this);
+    }
+    static Action<object> PrepareHealPoint(object variant,JsonElement patch)
+    {
+        var dims=(System.Drawing.Size)Member(variant,"ImageDimensions")!;
+        float size=(float)Number(patch,"size",5,64);
+        var raw=NativeType("P1.C1.ImageCoreWrapper.CoordinateSystem.RawCoordinate");
+        object Point(string name)
+        {
+            var p=patch.GetProperty(name);
+            return Activator.CreateInstance(raw,Number(p,"x",size,dims.Width-size),Number(p,"y",size,dims.Height-size))!;
+        }
+        var src=Point("source");var dst=Point("destination");
+        double dx=(double)Member(dst,"X")!-(double)Member(src,"X")!;
+        double dy=(double)Member(dst,"Y")!-(double)Member(src,"Y")!;
+        if(dx*dx+dy*dy<size*size)throw new InvalidOperationException("Heal source too close to destination");
+        var image=Member(variant,"CoreImage")??throw new InvalidOperationException("missing core image");
+        var method=NativeType("P1.C1.Core.LocalAdjustments.LocalAdjustmentsMask").GetMethod("StartManualPathDrawingUsingNewArrow",Flags)!;
+        var pars=method.GetParameters();var callbacks=new HealCallbacks();
+        var args=new object[]{image,Enum.Parse(pars[1].ParameterType,"Heal"),src,dst,false,true,
+            callbacks.Handler(pars[6].ParameterType,"Created"),callbacks.Handler(pars[7].ParameterType,"Failed")};
+        var brush=Activator.CreateInstance(NativeType("ImgCore.IC_Brush"))!;
+        StructField(brush,"size",size);StructField(brush,"hardness",65f);StructField(brush,"opacity",100f);StructField(brush,"flow",100f);
+        var stampType=NativeType("P1.C1.Core.LocalAdjustments.Drawing.RawCoordinateWithTimeStamp");
+        // One sample may record an arrow with no visible stroke. Use a one-pixel path.
+        var end=Activator.CreateInstance(raw,(double)Member(dst,"X")!+1d,(double)Member(dst,"Y")!)!;
+        var brushes=Array.CreateInstance(brush.GetType(),2);
+        var points=Array.CreateInstance(stampType,2);
+        int time=Environment.TickCount;
+        for(int i=0;i<2;i++){
+            brushes.SetValue(brush,i);
+            points.SetValue(Activator.CreateInstance(stampType,i==0?dst:end,time+i*15),i);
+        }
+        return mask=>{
+            method.Invoke(mask,args);
+            try {Invoke(mask,"AddPointsToDrawPath",brushes,points,true,false);}
+            finally {Invoke(mask,"EndPathDrawing");}
+            if(callbacks.Failure!=null)throw new InvalidOperationException(callbacks.Failure);
+        };
     }
     static void ChangeMask(object layer,object variant,string label,Action<object> change)
     {
@@ -626,6 +691,19 @@ public static class C1NativeEngine
         PreviewJob? currentJob=pixelBuffer?pixelPreviewJob:previewJob;
         if(pixelBuffer&&kind!="native")throw new InvalidOperationException("pixel buffer requires native photo render");
         string key=Member(document,"UUID")+":"+Member(variant,"UUID")+":"+revision+":"+kind+":"+size+":"+LayerId(variant)+":"+pixelBuffer+":"+NativeColorPolicy+":"+outputProfile.Hash;
+        bool detail=request.TryGetProperty("detail_center",out var center);
+        float xCenter=0,yCenter=0;
+        if(detail)
+        {
+            xCenter=center.GetProperty("x").GetSingle();
+            yCenter=center.GetProperty("y").GetSingle();
+            var dims=(System.Drawing.Size)Member(variant,"ImageDimensions")!;
+            float half=size/2f;
+            if(pixelBuffer||kind!="native"||!float.IsFinite(xCenter)||!float.IsFinite(yCenter)||
+               xCenter<half||xCenter>dims.Width-half||yCenter<half||yCenter>dims.Height-half)
+                throw new InvalidOperationException("Detail square must fit inside the RAW image");
+            key+=FormattableString.Invariant($":detail:{xCenter:R}:{yCenter:R}");
+        }
         if(action=="preview_start")
         {
             if(currentJob!=null&&!currentJob.Work.IsCompleted)
@@ -651,6 +729,20 @@ public static class C1NativeEngine
                 if(width<=0||height<=0)throw new InvalidOperationException("invalid native crop dimensions");
                 foreach(string field in new[]{"CenterX","CenterY","Width","Height"})StructField(settings,"crop"+field,Member(crop,field));
                 StructField(settings,"cropScaleView",Math.Min(1f,size/Math.Max(width,height)));
+                if(detail)
+                {
+                    // Change only the bitmap request, never the variant crop.
+                    StructField(settings,"cropCenterX",xCenter);
+                    StructField(settings,"cropCenterY",yCenter);
+                    StructField(settings,"cropWidth",(float)size);
+                    StructField(settings,"cropHeight",(float)size);
+                    StructField(settings,"cropScaleView",1f);
+                    StructField(settings,"cropIsRelative",false);
+                    StructField(settings,"activeCropIsRelative",false);
+                    foreach(string field in new[]{"CenterX","CenterY","Width","Height"})
+                        StructField(settings,"activeCrop"+field,Member(settings,"crop"+field));
+                    geometry=Static("P1.C1.Core.VariantGeometryTransformer","FromProcessSettings",settings)!;
+                }
                 if(kind=="mask")
                 {
                     var layer=ActiveLayer(variant)??throw new InvalidOperationException("mask preview requires an adjustment layer");
@@ -701,7 +793,7 @@ public static class C1NativeEngine
         if(action=="preview_map")return new {preview_id=current.Id,phase="ready",revision,points=Map(request.GetProperty("points"),request.GetProperty("direction").GetString()!)};
         var corners=JsonSerializer.SerializeToElement(new[]{new{x=0,y=0},new{x=w,y=0},new{x=w,y=h},new{x=0,y=h},new{x=w/2,y=h/2}});
         return new {preview_id=current.Id,phase="ready",revision,artifact,kind=current.Kind,
-            geometry=new {width=w,height=h,raw_dimensions=Member(variant,"ImageDimensions"),coordinate_convention="pixel edges; top-left origin; preview_map uses C1 nonlinear transform",raw_corners_and_center=Map(corners,"preview_to_raw"),source="VariantGeometryTransformer"}};
+            geometry=new {width=w,height=h,detail_center=detail?(object)new{x=xCenter,y=yCenter}:null,raw_dimensions=Member(variant,"ImageDimensions"),coordinate_convention="pixel edges; top-left origin; preview_map uses C1 nonlinear transform",raw_corners_and_center=Map(corners,"preview_to_raw"),source="VariantGeometryTransformer"}};
     }
     static async Task<object> FinishPreview(Task render,object bitmap,object settings,bool pixelBuffer,object colorEncoding)
     {
@@ -813,9 +905,22 @@ public static class C1NativeEngine
                     if(id!="Background"&&index<0)throw new InvalidOperationException("native layer not found");
                     dispatched=true;Property(collection,"SelectedLayerIndex").SetValue(collection,index);
                 }
-                else if(action=="create_empty")
+                else if(action=="heal_point")
                 {
-                    dispatched=true;var created=Invoke(collection,"AddNew",variant,"C1 AI "+Guid.NewGuid().ToString("N").Substring(0,6),Member(document,"MessageBus"));
+                    var layer=ActiveLayer(variant)??throw new InvalidOperationException("select a Heal layer");
+                    if(beforeMask.ValueKind!=JsonValueKind.Object||Member(layer,"Method")?.ToString()!="Heal"||
+                       Member(layer,"LayerEnabled") is not true||Invoke(Member(layer,"Mask")!,"HasBufferedDrawingOperations") is true)
+                        throw new InvalidOperationException("select an enabled and ready Heal layer");
+                    var draw=PrepareHealPoint(variant!,patch);
+                    dispatched=true;ChangeMask(layer,variant!,"C1 AI Heal",draw);
+                }
+                else if(action=="create_empty"||action=="create_heal")
+                {
+                    bool heal=action=="create_heal";
+                    string name=(heal?"C1 AI Heal ":"C1 AI ")+Guid.NewGuid().ToString("N").Substring(0,6);
+                    dispatched=true;
+                    var created=heal?Invoke(collection,"AddNewRepairLayer",variant,EnumValue("P1.C1.ImageCoreWrapper.LocalAdjustments.CoreCloneMethod","Heal"),name,Member(document,"MessageBus"))
+                                    :Invoke(collection,"AddNew",variant,name,Member(document,"MessageBus"));
                     int index=Items(collection).ToList().FindIndex(l=>ReferenceEquals(l,created));
                     if(index>=0)Property(collection,"SelectedLayerIndex").SetValue(collection,index);
                 }

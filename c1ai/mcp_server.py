@@ -102,7 +102,14 @@ def adjust(target: dict[str, Any] | None = None, module: str | None = None,
     Windows Face Skin: check context capabilities first. On a registered copy's
     Background, read(module='retouch') detects eligible faces. Only one face:
     adjust module retouch with {even_skin?,blemish_removal?} in 0..100.
-    Positive values exclude neck. Check native preview after adjustment.
+    Positive values exclude neck. Check native detail preview after adjustment.
+    On a masked adjustment layer of a qualified copy, read and adjust module
+    local_detail with {clarity?,structure?} in -100..100, negative for softer texture.
+
+    For an isolated spot, layers {action:'create_heal'}, then read masks on
+    that Heal layer and use masks {action:'heal_point',source:{x,y},destination:{x,y},size}.
+    Use absolute RAW pixels via map_points, size 5..64. Verify the native detail;
+    a new arrow alone does not prove that the visible spot was removed.
 
     Structured modules: curves {channel,points:[[x,y],...]}; color_mixer
     {mode:'basic',color,hue?,saturation?,lightness?} or
@@ -172,6 +179,7 @@ def preview(target: dict[str, Any], observation_token: str,
             kind: Literal["native", "mask", "render", "viewer"] = "native",
             max_size: StrictInt = 1600, preview_id: str | None = None,
             points: list[dict[str, float]] | None = None,
+            detail_center: dict[str, Any] | None = None,
             direction: Literal['preview_to_raw','raw_to_preview'] = 'preview_to_raw',
             request_id: str | None = None) -> CallToolResult:
     """Windows default native renders current C1 adjustments without export or focus.
@@ -187,12 +195,15 @@ def preview(target: dict[str, Any], observation_token: str,
     map_points maps {x,y} pixel-edge coordinates using C1's nonlinear transform; use the
     same kind/max_size and returned preview_id. Divide RAW x/y by raw_dimensions to make
     normalized gradient coordinates. A changed photo, layer or revision invalidates the id.
+    If native.detail_center is supported, pass detail_center={x,y} in absolute RAW
+    pixels from map_points for a native 1:1 square of max_size pixels. Keep the
+    same center and size for map_points. Does not change the photo crop.
     Windows retains only the most recent native preview job and eight PNG cache files.
     Legacy kind=render exports, kind=viewer/action=capture samples the display.
     """
     result = _call("preview", target=target, observation_token=observation_token,
                    action=action, kind=kind, max_size=max_size, preview_id=preview_id,
-                   points=points,direction=direction,request_id=request_id)
+                   points=points,direction=direction,detail_center=detail_center,request_id=request_id)
     return _preview_content(result)
 
 
