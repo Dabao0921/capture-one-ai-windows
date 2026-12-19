@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "capture-one-ai-rebuild"
-version = "0.4.0a4"
+version = "0.4.0a5"
 description = "Native Capture One local owner for Windows and experimental macOS, with CLI/MCP clients and scopes"
 readme = "README.md"
 license = "MIT"
@@ -13,8 +13,8 @@ requires-python = ">=3.11"
 dependencies = ["mcp>=1.26,<2", "Pillow>=11", "numpy>=2.3,<3"]
 
 [project.urls]
-Repository = "https://github.com/ggssghatsys-beep/capture-one-ai-windows"
-Issues = "https://github.com/ggssghatsys-beep/capture-one-ai-windows/issues"
+Repository = "https://github.com/Dabao0921/capture-one-ai-windows"
+Upstream = "https://github.com/ggssghatsys-beep/capture-one-ai-windows"
 
 [project.optional-dependencies]
 test = ["pytest>=8"]

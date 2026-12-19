@@ -1,6 +1,12 @@
 # Capture One AI · Windows / macOS
 
-**0.4.0a4 收录 Mac 原生桥和波形图会话同步。** MCP 和波形图自动跟随当前 Session，原生 PNG 与分析共用经过 ICC 转换的 sRGB 像素。升级时请同步重建 Mac 原生桥。 [下载源码包](https://github.com/ggssghatsys-beep/capture-one-ai-windows/releases/tag/v0.4.0-alpha.4) · [Mac 安装](docs/INSTALL_MAC.md) · [实测记录](docs/MAC_STATUS.md)
+**[下载 0.4.0a5 源码预览版](https://github.com/Dabao0921/capture-one-ai-windows/releases/tag/v0.4.0-alpha.5)** · [Windows 16.9.2 安装与使用](docs/16.9.2.md) · [上游项目](https://github.com/ggssghatsys-beep/capture-one-ai-windows)
+
+本分支新增 Windows x64 **Capture One 16.9.2.3976** 适配，支持自动绑定已保存的 Catalog。通过 MCP 的 `retouch` 模块，可在登记副本上自动检测人脸，调整均匀肤质和祛瑕疵。只对一张可精修的人脸写入。还可在副本上创建调整层、绘制径向蒙版和调整局部曝光。
+
+16.9.2 的写入范围以[版本说明](docs/16.9.2.md)和 `context` 为准。下方保留上游的历史版本记录和其他平台功能。
+
+**0.4.0a4 收录 Mac 原生桥和波形图会话同步。** MCP 和波形图自动跟随当前 Session，原生 PNG 与分析共用经过 ICC 转换的 sRGB 像素。升级时请同步重建 Mac 原生桥。 [上游历史版本](https://github.com/ggssghatsys-beep/capture-one-ai-windows/releases/tag/v0.4.0-alpha.4) · [Mac 安装](docs/INSTALL_MAC.md) · [实测记录](docs/MAC_STATUS.md)
 
 **0.4.0a3：Windows MCP／CLI 可选择副本或原版本。** 默认保留副本流程；用户明确授权直接编辑时，`images(prepare_edit, edit_mode="original")` 登记当前版本，不创建副本、不重置照片。每张照片仍单独绑定 Session、变体与新观察凭据。API 修图窗口和 Mac 仍使用副本流程。见 [接口说明](docs/API.md#windows-可选编辑目标)。
 
@@ -53,7 +59,7 @@ API 修图会向所填服务发送照片预览、统计和必要的文件标识�
 
 AI 分析当前图层时调用 `analyze_image(analysis_scope="active_layer", include_vectorscope=True)`；省略 analysis_scope 保持旧整图语义。获取窗口同一份快照时传 analysis_id，详见 [AI 安装与使用提示](docs/AI_INSTALL_PROMPT.md)。
 
-全局和局部调整共用同一接口。正常流程不导入预设、不截图识色、不发送键鼠输入，不要求展开面板。清晰度、锐化、降噪、镜头／几何及人像精修不在当前范围；默认不切文档、不导出。
+全局和局部调整共用同一接口。正常流程不导入预设、不截图识色、不发送键鼠输入，不要求展开面板。清晰度、锐化、降噪、镜头／几何及上述两项以外的人像精修不在当前范围；默认不切文档、不导出。
 
 ## 安装与启动
 
@@ -61,9 +67,9 @@ AI 分析当前图层时调用 `analyze_image(analysis_scope="active_layer", inc
 
 Mac 使用 Apple Silicon Python 3.11+：`python3.12 scripts/install_macos.py`。同意创建波形桌面入口后加 `--desktop-scopes`；原生桥本机构建与授权步骤见 [Mac 安装](docs/INSTALL_MAC.md)。以下保留 Windows 安装步骤。
 
-需要 64 位 Windows、有效授权的 C1 **16.8.6.3784**、64 位 Python 3.11+、PowerShell **7.6+** 与 .NET 10 Windows Desktop Runtime。本机验收 Python 3.14.7 / PowerShell 7.6.5，其他 Python 版本未逐项实测。安装依赖需要联网，运行库和 C1 均不随包分发。
+需要 64 位 Windows、有效授权的 C1 **16.8.6.3784** 或 **16.9.2.3976**、64 位 Python 3.11+、PowerShell **7.6+** 与 .NET 10 Windows Desktop Runtime。本机验收 Python 3.14.7 / PowerShell 7.6.5，其他 Python 版本未逐项实测。安装依赖需要联网，运行库和 C1 均不随包分发。
 
-下载 [Releases](https://github.com/ggssghatsys-beep/capture-one-ai-windows/releases) 的 Windows ZIP，解压到固定目录。在该目录的 PowerShell 7 中执行：
+下载[本分支源码预览包](https://github.com/Dabao0921/capture-one-ai-windows/releases)并解压到固定目录。16.9.2 的 Catalog 和仅使用 MCP 的场景见[快速安装](docs/16.9.2.md)。下面的示例使用 Session，并安装可选的 API 窗口和波形图。
 
 ```powershell
 .\Install.ps1 -WithAI -WithScopes -SessionPath 'D:\Photos\MySession\MySession.cosessiondb'

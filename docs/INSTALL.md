@@ -4,7 +4,7 @@
 
 ## 环境与安装
 
-使用 64 位 Windows、Capture One 16.8.6.3784 和一个 Session。需要 Python 3.11+（实测 3.14.7）、PowerShell 7.6+（实测 7.6.5）、.NET 10 Windows Desktop Runtime。脚本在 pwsh 中执行，不适用于 Windows PowerShell 5.1。旧 Windows Release ZIP 带本项目桥接 DLL；0.4.0a1 双平台源码包及 Git 源码不包含本机编译产物，同一启动脚本可使用 PowerShell 所带编译器在本机编译。
+使用 64 位 Windows、Capture One 16.8.6.3784 和一个 Session，或 [16.9.2.3976 与 Session 或已保存的 Catalog](16.9.2.md)。需要 Python 3.11+（实测 3.14.7）、PowerShell 7.6+（实测 7.6.5）、.NET 10 Windows Desktop Runtime。脚本在 pwsh 中执行，不适用于 Windows PowerShell 5.1。旧 Windows Release ZIP 带本项目桥接 DLL；0.4.0a1 双平台源码包及 Git 源码不包含本机编译产物，同一启动脚本可使用 PowerShell 所带编译器在本机编译。
 
 解压到固定目录，不要在压缩包中运行。安装通过 pip 联网取得依赖，Python、PowerShell、.NET 和 Capture One 不随包分发；C1 须独立安装并有效授权。移动目录后重新安装以更新 MCP 路径。
 
@@ -72,7 +72,7 @@ owner 驻留，关闭聊天不一定关闭 owner。Session 配置在 owner 启�
 |---|---|
 | SESSION_REQUIRED | 核对 .cosessiondb 路径及 C1 打开的文档 |
 | 内部管道未连接 | 通过本项目启动器加载桥接，且只运行一个 C1 |
-| 未验证版本 | 使用 16.8.6.3784，不要修改 qualified_version 绕过 |
+| 未验证版本 | 检查 16.8.6.3784 或 16.9.2.3976 的完整构建号，不要修改 qualified_version 绕过 |
 | 未选图／多选 | 单选一张，或 images(list) 后按 UUID 选择 |
 | 原图不可写 | images(create_candidate) 创建登记变体 |
 | 目标／观察过期 | 重新 read，使用完整的新 target、observation_token |

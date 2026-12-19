@@ -99,6 +99,11 @@ def adjust(target: dict[str, Any] | None = None, module: str | None = None,
     The broader structured routes below describe Windows; check
     context.capabilities before requesting any operation on either platform.
 
+    Windows Face Skin: check context capabilities first. On a registered copy's
+    Background, read(module='retouch') detects eligible faces. Only one face:
+    adjust module retouch with {even_skin?,blemish_removal?} in 0..100.
+    Positive values exclude neck. Check native preview after adjustment.
+
     Structured modules: curves {channel,points:[[x,y],...]}; color_mixer
     {mode:'basic',color,hue?,saturation?,lightness?} or
     {mode:'advanced'|'skin',action:'add'|'update'|'remove',rgb? ,index?,hue?,saturation?,lightness?,smoothness?,uniformity_hue?,uniformity_saturation?,uniformity_lightness?,enabled?,inverted?};

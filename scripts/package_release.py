@@ -14,7 +14,7 @@ PUBLIC_FILES = [
     'pyproject.toml', 'requirements-runtime.txt', 'Install.ps1', 'Start-CaptureOne.ps1', 'Run.ps1',
     'config/native-profile.json', 'config/mcp-server.example.json', 'config/bridge-compatibility.json',
     'MCP.ps1', 'internal/resolve.ps1', 'internal/project.ps1',
-    'scripts/prepare_bridge.py', 'scripts/check_portable_install.py', 'docs/PORTABLE_BRIDGE.md',
+    'scripts/prepare_bridge.py', 'scripts/check_portable_install.py', 'docs/PORTABLE_BRIDGE.md', 'docs/16.9.2.md',
     'docs/INSTALL.md', 'docs/AI_CLIENTS.md', 'docs/API.md', 'docs/COLOR_API.md',
     'docs/NAVIGATION_PREVIEW.md', 'docs/PREVIEW_COLOR.md', 'docs/SUPPORT.md', 'docs/ARCHITECTURE.md',
     'docs/DEVELOPMENT.md', 'docs/MAC_PORT.md', 'docs/MAC_STATUS.md', 'docs/RELEASE_CHECKS.md',
@@ -75,8 +75,10 @@ def main():
     # developer's host-specific cached DLLs.
     binaries = []
     compatibility = json.loads((ROOT / 'config/bridge-compatibility.json').read_text('utf-8'))
-    manifest = {'version': version, 'capture_one_version': '16.8.6.3784',
-                'platforms': {'windows': {'capture_one_version': '16.8.6.3784'},
+    windows = [a['capture_one_version'] for a in compatibility['adapters'] if a['platform'] == 'windows']
+    # Preserve the original single-version field for older manifest readers.
+    manifest = {'version': version, 'capture_one_version': windows[0],
+                'platforms': {'windows': {'capture_one_version': windows[0], 'capture_one_versions': windows},
                               'macos': {'capture_one_version': '16.8.6.25', 'architecture': 'arm64', 'status': 'experimental'}},
                 'macos_native_bridge': 'Build locally; no vendor or local native binary included',
                 'compiled_bridge_included': len(binaries) == 2,

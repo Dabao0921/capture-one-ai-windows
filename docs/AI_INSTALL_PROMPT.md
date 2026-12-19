@@ -1,5 +1,7 @@
 # 交给桌面 AI 的安装提示
 
+本分支额外支持 [Windows 16.9.2.3976](16.9.2.md)，可用 Session 或自动绑定的已保存 Catalog。Catalog 无需传入 SessionPath。
+
 适用于能在本机读取文件、执行命令和配置本地 MCP 的桌面 AI。0.4.0a1 源码保留 Windows 16.8.6.3784，并新增实验性 Apple Silicon Mac 16.8.6.25 / Session；其他平台／构建不继承实测资格。旧 Windows Release 保持原样。
 
 把下面文字和仓库地址或已解压目录一起交给 AI：

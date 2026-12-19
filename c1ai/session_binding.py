@@ -1,4 +1,4 @@
-"""In-memory binding to a native Session. Does not write machine configuration."""
+"""In-memory binding to a native Session or supported Catalog. Does not write machine configuration."""
 from __future__ import annotations
 
 import os
@@ -16,12 +16,18 @@ class SessionBinding:
             raise ValueError('A pinned binding requires session_path')
         self.current = None
 
-    def accept(self, native, instance):
+    def accept(self, native, instance, *, allow_catalog=False):
         from .windows_backend import NativeError
         path = native.get('document_path')
         identifier = native.get('document_uuid')
-        if not isinstance(path, str) or not Path(path).is_absolute() or Path(path).suffix.lower() != '.cosessiondb':
-            raise NativeError('SESSION_REQUIRED', 'Open a Session in the C1 main window; Catalog binding is not enabled')
+        document = Path(path) if isinstance(path, str) else None
+        if not document or not document.is_absolute():
+            raise NativeError('SESSION_REQUIRED', 'Open a saved Capture One document')
+        if document.suffix.lower() == '.cocatalogdb' and allow_catalog and self.mode == 'auto':
+            if not document.is_file():
+                raise NativeError('CATALOG_UNAVAILABLE', 'The active Catalog database is unavailable')
+        elif document.suffix.lower() != '.cosessiondb':
+            raise NativeError('SESSION_REQUIRED', 'Open a Session for this adapter or pinned configuration')
         try:
             identifier = str(uuid.UUID(identifier))
             if uuid.UUID(identifier).int == 0:

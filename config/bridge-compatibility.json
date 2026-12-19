@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 1,
+  "revision": 2,
   "protocol": 1,
   "color_policy": "native-srgb-v1",
   "adapters": [
@@ -13,6 +13,19 @@
       "profile": "config/native-profile.json",
       "qualification": "bounded_live_verified",
       "evidence": "docs/PREVIEW_COLOR.md"
+    },
+    {
+      "id": "windows-16.9.2.3976-srgb1",
+      "platform": "windows",
+      "architecture": "x64",
+      "capture_one_version": "16.9.2.3976",
+      "runtime_major": 10,
+      "core_mvid": "88a7d13a-fa64-4f4e-a149-128d4914714b",
+      "variant_type": "P1.C1.Core.ModelEntities.Internals.CaptureOneVariant",
+      "profile": "config/native-profile-16.9.2.json",
+      "qualification": "bounded_live_verified",
+      "evidence": "docs/16.9.2.md",
+      "catalog": true
     }
   ]
 }

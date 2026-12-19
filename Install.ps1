@@ -27,7 +27,9 @@ if($LASTEXITCODE -ne 0){throw 'Installation failed; no C1 configuration was chan
 $server=@{mcpServers=@{'capture-one-ai'=@{command=(Get-Process -Id $PID).Path;args=@('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $launcher 'MCP.ps1'));env=@{PYTHONUTF8='1';PYTHONUNBUFFERED='1'}}}}
 $server|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $launcher 'config\mcp-server.local.json') -Encoding utf8NoBOM
 if(-not $EnvironmentOnly) {
- $configure=@((Join-Path $project 'scripts\configure.py'))
+ . (Join-Path $project 'internal\resolve.ps1')
+ $adapter=Get-C1Adapter -Installation (Get-C1Installation) -Project $project
+ $configure=@((Join-Path $project 'scripts\configure.py'),'--adapter',$adapter.id)
  if($SessionPath){$configure+=@('--session',$SessionPath)}
  & $pythonExe @configure
  if($LASTEXITCODE -ne 0){throw 'Environment installed; Session configuration needs attention. See docs/INSTALL.md.'}

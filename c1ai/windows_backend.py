@@ -135,6 +135,15 @@ class WindowsBackend:
         return response['result']
 
     def _connect(self):
+        self.window = self.bridge_info = None
+        try:
+            self._bind_native_session()
+        finally:
+            # Never reuse a provisional window after failed adapter or Session validation.
+            if self.bridge_info is None:
+                self.window = None
+
+    def _bind_native_session(self):
         from .native_windows import find_native_main
         from .internal_transport import call
         status=call({'command':'status'})
@@ -160,16 +169,22 @@ class WindowsBackend:
             raise NativeError('INVALID_QUALIFICATION_CONFIG','Adapter profile and running C1 versions disagree')
         if native['bridge'].get('protocol')!=matrix['protocol'] or native['bridge'].get('color_policy')!=matrix['color_policy']:
             raise NativeError('BRIDGE_UPDATE_REQUIRED','Core and native bridge require a matching protocol and color policy')
+        if 'core_mvid' in adapter and native['bridge'].get('core_mvid') != adapter['core_mvid']:
+            raise NativeError('BRIDGE_CORE_MISMATCH','Loaded Capture One core does not match the tested module')
+        self.allow_catalog = adapter.get('catalog') is True
+        self._accept_session(native)
         self.config.update(profile)
+        self.copy_actions = profile.get('copy_actions', {})
+        self.config['background_only'] = profile.get('background_only', False)
+        self.variant_type = adapter.get('variant_type')
         from . import __version__
         self.bridge_info={'core_version':__version__,'adapter_id':adapter['id'],
                           'protocol':matrix['protocol'],'color_policy':matrix['color_policy'],
                           'capture_one_version':self.window['version'],
                           'architecture':native['bridge']['architecture']}
-        self._accept_session(native)
 
     def _accept_session(self, native):
-        binding=self.session_binding.accept(native,self.window)
+        binding=self.session_binding.accept(native,self.window,allow_catalog=getattr(self,'allow_catalog',False))
         main_hwnd=native.get('main_hwnd')
         if main_hwnd is not None and main_hwnd!=self.window['hwnd']:
             from .native_windows import find_native_main
@@ -195,6 +210,8 @@ class WindowsBackend:
         native=self._model_call({'command':'context'})
         binding=self._accept_session(native['target'])
         if native['selected_count']!=1:raise NativeError('SINGLE_SELECTION_REQUIRED','Exactly one native selected variant required',{'session_binding':binding})
+        if getattr(self,'variant_type',None) and native['target'].get('variant_type') != self.variant_type:
+            raise NativeError('BRIDGE_VARIANT_MISMATCH','Unknown native variant model for this adapter')
         from .native_modules import layer_reference
         selected=[row for row in native['layers'] if row['selected']]
         if len(selected)!=1:raise NativeError('SINGLE_LAYER_REQUIRED','Exactly one native selected layer required')
@@ -278,9 +295,14 @@ class WindowsBackend:
         records=json.loads(path.read_text('utf-8')) if path.exists() else {}
         candidate=records.get(obs['target']['variant']['id'],{})
         registered=(candidate.get('document')==obs['target']['document'] and candidate.get('image')==obs['target']['image'])
-        if candidate.get('edit_mode') == 'original':
+        if candidate.get('edit_mode') == 'original' or Path(obs['target']['document']['path']).suffix.lower() == '.cocatalogdb':
             registered = registered and bool(candidate.get('session_uuid')) and candidate['session_uuid']==obs.get('session_binding',{}).get('uuid')
         qualified=qualified and registered
+        actions=getattr(self,'copy_actions',{})
+        copy_allowed=qualified and candidate.get('edit_mode','copy')=='copy'
+        local=obs['target']['layer'] != 'Background'
+        if self.config.get('background_only',False) and local:
+            qualified=False
         def declared(name):
             value=self.config.get(name,[])
             if not isinstance(value,list) or any(not isinstance(f,str) or f not in FIELD_INFO for f in value):
@@ -288,19 +310,33 @@ class WindowsBackend:
             return set(value)
         from .tangent_transport import PARAMETER_RULES
         live,experimental=declared('native_qualified_fields'),declared('experimental_fields')
+        if local and actions and copy_allowed:
+            qualified=True
+            live,experimental=set(),{'exposure'}
         fields={f:{'readable':True,'writable':qualified and f in (live|experimental),'min':m[3],'max':m[4],'precision':m[5],
                    'tolerance':PARAMETER_RULES[f][2],
                    'backend':'c1_internal_model','qualification':('native_live_verified_bounded_scope' if f in live else
                        'experimental_pending_live' if f in experimental else 'implemented_not_enabled')} for f,m in FIELD_INFO.items()}
         module_names={'curves','levels','color_mixer','color_balance','layers','masks'}
+        if self.config.get('qualified_version')=='16.9.2.3976':
+            module_names.add('retouch')
+        portrait_copy=(copy_allowed and not local and candidate.get('edit_mode')=='copy'
+                       and bool(candidate.get('session_uuid'))
+                       and candidate['session_uuid']==obs.get('session_binding',{}).get('uuid'))
         enabled=self.config.get('qualified_modules',[])
         experimental_modules=self.config.get('experimental_modules',[])
         if any(not isinstance(v,list) or any(m not in module_names for m in v) for v in (enabled,experimental_modules)):
             raise NativeError('INVALID_QUALIFICATION_CONFIG','Structured modules require an explicit known-module list')
+        if copy_allowed:
+            experimental_modules=experimental_modules+list(actions)
         routes={name:'c1_internal_model' for name in module_names}
         return {'fields':fields,
                  'edit_target':{'registered':bool(registered),'mode':candidate.get('edit_mode','copy') if registered else None},
-                 'modules':{m:{'readable':True,'writable':qualified and m in enabled+experimental_modules,
+                 'modules':{m:{'readable':True,'writable':qualified and m in enabled+experimental_modules
+                                and (m!='retouch' or portrait_copy),
+                    **({'scope':'single_face_background_copy','fields':['even_skin','blemish_removal'],
+                        'detection':'capture_one_face_skin'} if m=='retouch' else {}),
+                    **({'actions':actions[m]} if m in actions else {}),
                     'backend':routes[m], 'availability_requires_fresh_observation':True,
                     'qualification':'live_verified_bounded_scope' if m in enabled else 'experimental_pending_live' if m in experimental_modules else 'implemented_not_enabled'} for m in module_names},
                  'images':{'source':'c1_internal_model','collection_inventory':True,'uuid_selection':True,
@@ -333,6 +369,9 @@ class WindowsBackend:
         return observe_module(self,module)
 
     def adjust_module(self, module, patch, observation):
+        actions=getattr(self,'copy_actions',{})
+        if module in actions and patch.get('action') not in actions[module]:
+            raise NativeError('UNSUPPORTED_ACTION','Action outside the tested copy profile')
         if module == "masks" and patch.get("coordinate_space", "raw") != "raw":
             raise NativeError("UNSUPPORTED_COORDINATE_SPACE", "Windows gradients use normalized RAW coordinates")
         from .native_modules import adjust_module
@@ -445,7 +484,7 @@ class WindowsBackend:
             records=json.loads(path.read_text('utf-8')) if path.exists() else {}
             records[target['variant']['id']]={'document':target['document'],'image':target['image'],
                 'source_variant':observation['target']['variant'],'created_at':time.time(),
-                'edit_mode':'copy',
+                'edit_mode':'copy','session_uuid':after['session_binding']['uuid'],
                 'qualification':'native_clone_uuid_and_image_identity'}
             temp=path.with_suffix('.tmp')
             with temp.open('w',encoding='utf-8') as out:
@@ -503,7 +542,8 @@ class WindowsBackend:
         if record.get('request',{}).get('action')=='restart_for_native_transport':
             return {'outcome':'unknown','target':record['target'],'evidence':{
                 'scope':'historical_application_setup','reason':'Automatic application recovery was retired'}}
-        if record.get('request',{}).get('module') in {'curves','levels','color_mixer','color_balance','layers','masks'}:
+        from .contracts import STRUCTURED_MODULES
+        if record.get('request',{}).get('module') in STRUCTURED_MODULES:
             from .native_modules import reconcile_module
             return reconcile_module(self,record)
         from .native_reconcile import reconcile

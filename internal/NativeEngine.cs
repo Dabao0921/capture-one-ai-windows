@@ -102,6 +102,11 @@ public static class C1NativeEngine
             string uuid=Member(variant,"UUID")!.ToString()!;
             if(!registered.RootElement.TryGetProperty(uuid,out var record)||!string.Equals(record.GetProperty("document").GetProperty("path").GetString(),Member(document,"Path")?.ToString(),StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("writes require a registered test candidate");
             if(!string.Equals(record.GetProperty("image").GetProperty("path").GetString(),Member(Member(variant,"Image"),"FullpathFilename")?.ToString(),StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("candidate image changed");
+            if(request.TryGetProperty("patch",out var patch)&&patch.TryGetProperty("retouch",out _) &&
+                (record.GetProperty("edit_mode").GetString()!="copy" ||
+                record.GetProperty("session_uuid").GetString()!=expectedDocumentUuid.GetString() ||
+                request.GetProperty("fields").GetArrayLength()!=1))
+                throw new InvalidOperationException("Face Skin requires a registered copy in this document");
             if(Member(variant,"IsLimitedReadOnly") is true)throw new InvalidOperationException("variant is read-only");
         }
     }
@@ -183,8 +188,108 @@ public static class C1NativeEngine
         if(a.ValueKind==JsonValueKind.Array)return a.GetArrayLength()==b.GetArrayLength()&&a.EnumerateArray().Zip(b.EnumerateArray()).All(p=>Equal(p.First,p.Second));
         return a.GetRawText()==b.GetRawText();
     }
+    // Face Skin belongs to the variant. Local adjustment layers have a separate mask model.
+    static readonly Dictionary<string,(string Property,string Mask,string Type,string Neck)> FaceSkin=new()
+    {
+        ["even_skin"]=("SkinEveningAmount","SkinEveningMask","rtmFaceSkinEvening","IncludeNeckInSkinEvening"),
+        ["blemish_removal"]=("BlemishRemovalAmount","BlemishMask","rtmBlemishRemoval","IncludeNeckInBlemishRemoval")
+    };
+    static object[] DetectFaces(object variant)
+    {
+        var image=Member(variant,"CoreImage")??throw new InvalidOperationException("retouch requires an online image");
+        var faces=Static("P1.C1.Core.FaceDetection.FaceDetectionExecutor","GetOrDetectFaces",image);
+        var eligible=Static("P1.C1.Core.Retouching.RetouchingMaskCreator","SelectFacesForRetouching",
+            faces,Member(image,"ImageDimensions")!);
+        return Items(eligible).Select(f=>Static("P1.C1.Core.Retouching.McRetouchingFaceHelper","ToMcRetouchingFace",
+            Static("P1.C1.Core.FaceDetection.DetectedFaceToMcFaceConverter","McFaceToDetectedFace",f))).ToArray();
+    }
+    static System.Drawing.RectangleF FaceBox(object face)
+    {
+        var box=(System.Drawing.RectangleF)Member(face,"BoundingBox")!;
+        if(!(box.Width>0 && box.Height>0 && float.IsFinite(box.Right) && float.IsFinite(box.Bottom)))
+            throw new InvalidOperationException("invalid face bounding box");
+        return box;
+    }
+    static object ReadRetouch(object variant)
+    {
+        if(ActiveLayer(variant)!=null)throw new InvalidOperationException("select Background for Face Skin");
+        var faces=DetectFaces(variant);
+        var rows=Items(Member(variant,"RetouchingLayers")).ToArray();
+        return new {
+            face_count=faces.Length,
+            faces=faces.Select(f=>{var b=FaceBox(f);return new {x=b.X,y=b.Y,width=b.Width,height=b.Height};}).ToArray(),
+            values=FaceSkin.ToDictionary(k=>k.Key,k=>(float)Property(variant,k.Value.Property).GetValue(variant)!),
+            impact=(float)Property(variant,"RetouchingOpacity").GetValue(variant)!,
+            texture=(float)Property(variant,"SkinEveningTexture").GetValue(variant)!,
+            include_neck=FaceSkin.ToDictionary(k=>k.Key,k=>(bool)Property(variant,k.Value.Neck).GetValue(variant)!),
+            layers=rows.Select(row=>new {
+                face_matches=faces.Length==1 && Member(row,"Face") is object saved && FaceBox(saved)==FaceBox(faces[0]),
+                overrides=FaceSkin.Keys.Where(k=>Member(row,FaceSkin[k].Property)!=null).ToArray(),
+                masks=FaceSkin.ToDictionary(k=>k.Key,k=>Property(row,k.Value.Mask).GetValue(row)!=null)
+            }).ToArray()
+        };
+    }
+
+    static JsonElement ValidateRetouch(object variant,JsonElement patch)
+    {
+        var keys=patch.EnumerateObject().Select(p=>p.Name).ToArray();
+        if(keys.Length==0||keys.Distinct().Count()!=keys.Length||keys.Any(k=>!FaceSkin.ContainsKey(k)))
+            throw new InvalidOperationException("unsupported Face Skin field");
+        var rows=Items(Member(variant,"RetouchingLayers")).ToArray();
+        var faces=DetectFaces(variant);
+        if(faces.Length!=1 || rows.Length>1 ||
+           rows.Any(r=>Member(r,"Face") is not object f || FaceBox(f)!=FaceBox(faces[0])))
+            throw new InvalidOperationException("one matching retouchable face required");
+        foreach(string key in keys)
+        {
+            var field=FaceSkin[key];
+            double amount=Number(patch,key,0,100);
+            if(amount>0 && (float)Property(variant,"RetouchingOpacity").GetValue(variant)!<=0)
+                throw new InvalidOperationException("Face Skin impact is disabled");
+            if(rows.Any(r=>Property(r,field.Property).GetValue(r)!=null ||
+                (Property(r,field.Mask).GetValue(r)!=null && Member(variant,field.Neck) is true)))
+                throw new InvalidOperationException("preserving existing per-face overrides or neck masks");
+        }
+        return patch;
+    }
+    static void SetRetouch(object variant,JsonElement patch)
+    {
+        // Reuse the host's own mask creator, including its proxy and denoise handling.
+        var existing=Items(Member(variant,"RetouchingLayers")).SingleOrDefault();
+        var positive=patch.EnumerateObject().Where(p=>p.Value.GetDouble()>0).ToArray();
+        if(positive.Any(p=>existing==null || Property(existing,FaceSkin[p.Name].Mask).GetValue(existing)==null))
+        {
+            var manager=Static("P1.C1.Program","get_RetouchingManager");
+            var creator=Invoke(manager,"GetMaskCreator",variant)??throw new InvalidOperationException("retouch processor unavailable");
+            var face=Items(Invoke(creator,"EnumerateFaces")).Single();
+            if(FaceBox(face)!=FaceBox(DetectFaces(variant).Single()))
+                throw new InvalidOperationException("retouch processor face mismatch");
+            Invoke(creator,"CreateLayersIfNeeded");
+            var layer=Items(Member(variant,"RetouchingLayers")).Single();
+            if(Member(layer,"Face") is not object saved || FaceBox(saved)!=FaceBox(face))
+                throw new InvalidOperationException("retouch layer face mismatch");
+            foreach(var entry in positive)
+            {
+                var field=FaceSkin[entry.Name];
+                if(Property(layer,field.Mask).GetValue(layer)!=null)continue;
+                var type=EnumValue("ImgCore.IC_RetouchingMaskType",field.Type);
+                var result=Invoke(manager,"CreateMaskAndAssign",face,creator,type);
+                if(result?.ToString()!="resOK" || Property(layer,field.Mask).GetValue(layer)==null)
+                    throw new InvalidOperationException("Face Skin mask unavailable: "+entry.Name+" "+result);
+            }
+        }
+        foreach(var entry in patch.EnumerateObject())
+        {
+            var field=FaceSkin[entry.Name];
+            float amount=entry.Value.GetSingle();
+            if(amount>0 && Member(variant,field.Neck) is true)Property(variant,field.Neck).SetValue(variant,false);
+            if(!amount.Equals(Property(variant,field.Property).GetValue(variant)))
+                Property(variant,field.Property).SetValue(variant,amount);
+        }
+    }
     static object ReadField(object variant,string field)
     {
+        if(field=="retouch")return ReadRetouch(variant);
         if(field=="mask_state")return MaskState(variant);
         if(Scalars.TryGetValue(field,out var entry))return field=="layer_opacity"?Member(ActiveLayer(variant)??throw new InvalidOperationException("select an adjustment layer"),entry.Property)!:ParameterValue(variant,entry.Property)!;
         if(Wheels.TryGetValue(field,out var wheel))return ReadWheel(ParameterValue(variant,wheel)!);
@@ -195,6 +300,7 @@ public static class C1NativeEngine
     }
     static object Encode(object variant,string field,JsonElement value)
     {
+        if(field=="retouch")return ValidateRetouch(variant,value);
         if(Scalars.TryGetValue(field,out var entry))
         {double number=value.GetDouble();if(!double.IsFinite(number)||number<entry.Min||number>entry.Max)throw new InvalidOperationException("native field out of range: "+field);return Convert.ChangeType(number,Property(field=="layer_opacity"?ActiveLayer(variant)??throw new InvalidOperationException("select an adjustment layer"):variant,entry.Property).PropertyType,CultureInfo.InvariantCulture);}
         if(Wheels.TryGetValue(field,out var wheel))
@@ -286,6 +392,7 @@ public static class C1NativeEngine
     }
     static void SetField(object variant,string field,object value)
     {
+        if(field=="retouch"){SetRetouch(variant,(JsonElement)value);return;}
         if(value is RangeWrite range)
         {
             string selected=field=="skin_mixer"?"SelectedSkinColorCorrection":"SelectedAdvancedColorCorrection";
@@ -648,7 +755,8 @@ public static class C1NativeEngine
                 if(document==null||string.IsNullOrEmpty(path)||!Guid.TryParse(id,out var guid)||guid==Guid.Empty)throw new InvalidOperationException("no current native Session with stable document identity");
                 var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(Environment.ProcessPath!);
                 string hostVersion=$"{version.FileMajorPart}.{version.FileMinorPart}.{version.FileBuildPart}.{version.FilePrivatePart}";
-                return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=true,data=new {document_path=path,document_uuid=id,main_hwnd=System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle.ToInt64(),bridge=new {protocol=1,color_policy=NativeColorPolicy,capture_one_version=hostVersion,platform="windows",architecture=System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),runtime_major=Environment.Version.Major}}});
+                return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=true,data=new {document_path=path,document_uuid=id,main_hwnd=System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle.ToInt64(),bridge=new {protocol=1,color_policy=NativeColorPolicy,capture_one_version=hostVersion,platform="windows",architecture=System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),runtime_major=Environment.Version.Major,
+                    core_mvid=AppDomain.CurrentDomain.GetAssemblies().SingleOrDefault(a=>a.GetName().Name=="P1.C1.Core")?.ManifestModule.ModuleVersionId.ToString()}}});
             }
             var variant=Member(Selection(document),"PrimaryVariant")??Variant(models);
             var basic=models.FirstOrDefault(o=>Name(o).Contains("BasicColorEditorViewModel"));

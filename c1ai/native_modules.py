@@ -73,6 +73,15 @@ def mask_snapshot(target):
 def observe_module(backend,module):
     from .windows_backend import NativeError
     from .native_images import checked_call
+    if module=='retouch':
+        obs=backend.observe([])
+        if obs['target']['layer']!='Background':
+            raise NativeError('BACKGROUND_REQUIRED','Select Background before reading Face Skin')
+        if not backend.capabilities_for(obs)['modules'].get(module,{}).get('readable'):
+            raise NativeError('UNSUPPORTED_MODULE','Face Skin requires the matching Windows adapter')
+        state=backend.read_model([module],obs)[module]
+        return {**obs,'module':module,'state':state,
+                'evidence':{**obs['evidence'],'detection':'capture_one_face_skin','render_verified':False}}
     if module not in TOOLS:raise NativeError('UNSUPPORTED_MODULE',module)
     if module=='levels':
         from .native_levels import observe_levels
@@ -130,6 +139,8 @@ def adjust_module(backend,module,patch,observation):
     from .windows_backend import NativeError
     from .native_images import checked_call
     require_candidate(backend,observation)
+    if module=='retouch':
+        return adjust_retouch(backend,patch,observation)
     if module=='levels':
         from .native_levels import apply_levels
         return apply_levels(backend,patch,observation)
@@ -301,6 +312,41 @@ def adjust_balance(backend,patch,before):
         'evidence':{'source':'c1_internal_model','model_verified':True,'native_receipt':receipt}}
 
 
+def retouch_matches(old,actual,patch):
+    if (old['face_count']!=1 or actual['face_count']!=1 or len(old['faces'])!=1 or actual['faces']!=old['faces']
+            or actual['texture']!=old['texture'] or actual['impact']!=old['impact']):
+        return False
+    for key,value in {**old['values'],**patch}.items():
+        if not math.isclose(actual['values'][key],value,abs_tol=.0001,rel_tol=0):
+            return False
+        if key in patch and value>0:
+            rows=actual['layers']
+            if (len(rows)!=1 or not rows[0]['face_matches'] or key in rows[0]['overrides']
+                    or not rows[0]['masks'][key] or actual['include_neck'][key]):
+                return False
+        elif actual['include_neck'][key]!=old['include_neck'][key]:
+            return False
+        elif old['layers'] and old['layers'][0]['masks'][key] and not (
+                len(actual['layers'])==1 and actual['layers'][0]['masks'][key]):
+            return False
+    return True
+
+
+def adjust_retouch(backend,patch,before):
+    from .windows_backend import NativeError
+    old=before['state']
+    if old['face_count']!=1:
+        raise NativeError('SINGLE_FACE_REQUIRED','Face Skin needs one eligible face')
+    receipt=backend.action('retouch.set',lambda:backend.write_model(
+        {'retouch':patch},{'retouch':old},before),{'patch':patch})
+    actual=receipt['values']['retouch']
+    if not retouch_matches(old,actual,patch):
+        raise NativeError('RETOUCH_MISMATCH','Face Skin mask or slider readback mismatch',receipt)
+    return {'status':'control_confirmed','requested_result_verified':True,'after':{**before,'state':actual},
+            'evidence':{'source':'c1_internal_model','model_verified':True,'native_receipt':receipt,
+                        'render_verified':False}}
+
+
 def recover_module(backend,record):
     """Recovery is read-only; uncertain edits are never replayed automatically."""
     return reconcile_module(backend,record)
@@ -313,6 +359,14 @@ def reconcile_module(backend,record):
     response={'outcome':'unknown','target':after['target'],'evidence':evidence}
     if any(before['target'][k]!=after['target'][k] for k in ('instance','document','image','variant')):return response
     actions=record.get('actions',[]);patch=record['request']['patch'];action=patch.get('action')
+    if module=='retouch':
+        if (after['target']==before['target'] and after['session_binding']==before['session_binding']
+                and len(actions)==1 and actions[0]['name']=='retouch.set' and actions[0]['status']=='completed'
+                and actions[0].get('result',{}).get('accepted') is True
+                and actions[0]['result'].get('values',{}).get('retouch')==after['state']
+                and retouch_matches(before['state'],after['state'],patch)):
+            response['outcome']='applied_not_restored'
+        return response
     if module=='masks' and action in {'radial_gradient','luma_range','linear_gradient'} and after['target']==before['target']:
         receipts=[a for a in actions if a['name']=='masks.'+action and a['status']=='completed'
                   and a.get('result',{}).get('accepted') is True]

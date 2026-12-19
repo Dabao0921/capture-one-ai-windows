@@ -23,11 +23,16 @@ def workflow():
         'stop': '达到用户目标且没有明确剩余问题就停止。没有可解释的收益不继续试数值；方向不符时用新观察凭据恢复该模块已保存的值，或有意粘贴保存的完整模块快照。',
         'evidence': '参数回读成功只证明执行结果；必须实际看到新预览才能判断画面。图片回传不可用时说明缺口，不声称已看图或已改善。Windows原生预览缓存最多8张，重要的前态需客户端在收到时保留。',
         'errors': '目标或观察过期则重新读取。写入超时/outcome_unknown先查原request_id的operations，禁止换编号重复执行。不要自动改用预设、UIA、截图识色或键鼠。',
-        'excluded': ['清晰度', '锐化', '降噪', '镜头与几何调整', '人像精修', '导出'],
+        'retouch': '支持时在登记副本 Background 读取 retouch，检查 face_count=1 再调整 even_skin / blemish_removal。仅脸部，需核对实际预览。',
+        'excluded': ['清晰度', '锐化', '降噪', '镜头与几何调整', '导出'],
     }
 
 
 _MODULE_GUIDANCE = {
+    'retouch': {
+        'units': 'even_skin 磨皮、blemish_removal 祛瑕疵，均为 0–100 绝对值。只调整脸部，正值关闭该项 Include Neck。',
+        'use_when': '仅在 Windows 能力表允许、登记副本的 Background 上使用。读模块时由 Capture One 检测人脸，faces 是 RAW 归一化矩形。仅一张可处理的人脸允许写入。',
+        'review': '检查 face_count、layers 内的 masks 和参数，复核原生预览中的皮肤纹理与五官。不会改变五官或识别人物身份。'},
     'white_balance': {
         'units': {'temperature': 'K', 'tint': 'C1色调数值'},
         'use_when': '有整体偏色或用户指定色温倾向；保留有意的环境光色，不强行把所有中性物体调成灰。',

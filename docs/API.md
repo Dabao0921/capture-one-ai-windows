@@ -1,5 +1,7 @@
 # 接口说明
 
+Windows 16.9.2.3976 新增结构化模块 `retouch`。使用 `read` 获取人脸框、可精修人数与参数，通过 `adjust` 写入 `even_skin` 或 `blemish_removal`。详见[人脸检测和面部精修](16.9.2.md)。
+
 原六个命令保持兼容；开发分支新增第七个只读命令 `analyze_image`，详见 [图像分析接口](SCOPES.md)。MCP 省略 JSON 的 command 字段；Python c1ai.client.call 和 CLI request --file 使用完整 JSON。只写登记候选，不能伪造目标、凭据和图层引用。
 
 先检查本平台 `context.editing_ready` 和 `capabilities`。Mac 16.8.6.25 的 Session / Image 层支持 exposure、white_balance、hdr、curves、levels、color_mixer（Basic/Advanced）、color_balance（默认色轮布局），字段和绝对值语义不变；仅写当前进程内登记的候选。`images(create_candidate)` 创建并选中官方克隆；`images(select, variant_id=整数)` 使用观察到的原生脚本 ID，不是 UUID。`images(list)` 在当前集合分页，后续页沿用 collection_token；next/previous 使用官方切图命令。Advanced 现有 RGB 起点已可写；局部层支持选层／改名／启用／透明度，以及相同七个调色模块；蒙版已有限支持原生创建、填满／清空和亮度范围；启用原生桥时 Basic／Advanced／Skin 共用后台原生 ColorCorrectionList 深拷贝与 setter，支持 Skin 单一区域的增删、RGB／范围／七字段／标志和 Advanced 反选；未配置桥保留可选 AX 后备。原生计划在写前逐18列核对，回读同时保护所有隐藏列、其他调色和蒙版。Mac 模块粘贴支持曝光、白平衡、HDR、曲线、色阶、色彩平衡以及完整色彩编辑器，要求同实例、Session 和处理引擎；完整色彩编辑器使用官方 color editor settings，来源必须含九个显式 Basic 扇区，完整保存快照同时保护 Skin Tone。来源可为已读取的 Image 或局部层，复制的是参数快照而非蒙版；数值来源含 null 时写入前拒绝，不暗中归零。Mac reset 使用实测固定中性值，白平衡不重置，启用原生桥时色彩编辑器完整重置 Basic/Advanced/Skin（未配置桥保留 Basic/Advanced 限定）；不代表用户／相机自定义默认值。具体实测资格见 capabilities.module_actions。

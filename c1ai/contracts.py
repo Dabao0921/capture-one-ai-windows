@@ -9,7 +9,7 @@ MODULES = {
     "hdr": ("highlight_recovery", "shadow_recovery", "white_recovery", "black_recovery"),
 }
 FIELDS = tuple(field for fields in MODULES.values() for field in fields)
-STRUCTURED_MODULES = {"curves", "levels", "color_mixer", "color_balance", "layers", "masks"}
+STRUCTURED_MODULES = {"curves", "levels", "color_mixer", "color_balance", "layers", "masks", "retouch"}
 COMMANDS = {"context", "read", "adjust", "images", "preview", "operations", "analyze_image"}
 IMAGE_ACTIONS = {"clone", "create_candidate", "prepare_edit", "select", "next", "previous", "prepare_adjustments", "prepare_tool"}
 
@@ -55,7 +55,11 @@ def validate_structured_patch(request):
                 or not math.isfinite(value) or not lower <= value <= upper):
             raise Refused("invalid_value", f"Expected a finite number between {lower} and {upper}")
 
-    if module == "levels":
+    if module == "retouch":
+        keys(set(), {"even_skin", "blemish_removal"})
+        for value in patch.values():
+            number(value, 0, 100)
+    elif module == "levels":
         ranges={'input_black':(0,255),'input_white':(0,255),'midtone':(-1,1),'output_black':(0,255),'output_white':(0,255)}
         keys({'channel'},ranges)
         if patch['channel'] not in {'rgb','red','green','blue'} or not patch.keys() & ranges.keys():

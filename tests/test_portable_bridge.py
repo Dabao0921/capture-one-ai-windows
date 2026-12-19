@@ -140,3 +140,21 @@ def test_download_source_restricted_to_project_releases(monkeypatch):
     monkeypatch.setattr(packages, 'urlopen', lambda *args, **kwargs: pytest.fail('must not request an untrusted URL'))
     with pytest.raises(ValueError, match='outside'):
         packages._fetch('https://example.com/source.zip', 1024)
+
+
+def test_catalog_requires_enabled_adapter_saved_database_and_auto_binding(tmp_path):
+    catalog = tmp_path / 'sample.cocatalogdb'
+    doc = dict(session(), document_path=str(catalog))
+    binding = SessionBinding({})
+    with pytest.raises(NativeError, match='unavailable'):
+        binding.accept(doc, INSTANCE, allow_catalog=True)
+    catalog.touch()
+    with pytest.raises(NativeError, match='Session'):
+        binding.accept(doc, INSTANCE)
+    pinned = SessionBinding({'session_binding':'pinned','session_path':session()['document_path']})
+    with pytest.raises(NativeError, match='Session'):
+        pinned.accept(doc, INSTANCE, allow_catalog=True)
+    first = binding.accept(doc, INSTANCE, allow_catalog=True)
+    replaced = binding.accept(dict(doc, document_uuid='22222222-2222-2222-2222-222222222222'), INSTANCE, allow_catalog=True)
+    assert first['generation'] != replaced['generation']
+    assert binding.accept(session(), INSTANCE)['generation'] != replaced['generation']

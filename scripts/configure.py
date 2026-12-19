@@ -12,6 +12,7 @@ def main():
     parser.add_argument('--session', type=Path)
     parser.add_argument('--pinned', action='store_true', help='Keep the specified Session fixed instead of following C1')
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--adapter', help='Windows adapter ID resolved by Install.ps1')
     args = parser.parse_args()
     if os.name != 'nt':
         parser.error('Windows is required')
@@ -27,11 +28,28 @@ def main():
         if args.session is not None or args.pinned:
             parser.error('Pass an existing .cosessiondb file; Catalog is not qualified')
         session = None
-    profile = json.loads((project / 'config/native-profile.json').read_text('utf-8'))
+    matrix = json.loads((project / 'config/bridge-compatibility.json').read_text('utf-8-sig'))
+    windows = [a for a in matrix['adapters'] if a['platform'] == 'windows']
+    if args.adapter:
+        matches = [a for a in windows if a['id'] == args.adapter]
+    else:
+        # Session-only reconfiguration keeps the existing version.
+        matches = [a for a in windows if a['capture_one_version'] == old.get('qualified_version')] if old.get('qualified_version') else windows[:1]
+    if len(matches) != 1:
+        parser.error('Unknown or ambiguous adapter. Run Install.ps1 to detect the installed version.')
+    adapter = matches[0]
+    path_profile = (project / adapter['profile']).resolve()
+    if not path_profile.is_relative_to(project / 'config'):
+        parser.error('Adapter profile is outside config')
+    profile = json.loads(path_profile.read_text('utf-8-sig'))
+    if profile['qualified_version'] != adapter['capture_one_version']:
+        parser.error('Adapter and profile versions disagree')
     desired = {**old, **profile, 'session_path': str(session.resolve()) if session else None,
                'session_binding': 'pinned' if args.pinned else 'auto'}
+    if 'background_only' not in profile:
+        desired.pop('background_only', None)
     # Do not rewrite an existing equivalent native configuration just to change its evidence label.
-    keys = ('session_path', 'session_binding', 'qualified_version', 'native_qualified_fields', 'qualified_modules',
+    keys = ('session_path', 'session_binding', 'qualified_version', 'background_only', 'native_qualified_fields', 'qualified_modules',
             'experimental_fields', 'experimental_modules')
     changed = any(old.get(k) != desired[k] for k in keys)
     if changed and not args.dry_run:
